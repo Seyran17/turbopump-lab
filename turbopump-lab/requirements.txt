@@ -1,5 +1,0 @@
-streamlit>=1.67
-numpy
-pandas
-plotly
-pillow
