@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 380" role="img" aria-label="Illustration of a rocket turbopump: turbine with hot-gas manifold on the left, fuel pump and LOX pump volutes in the middle and right, axial LOX inlet on the far right">
+  <defs>
+    <linearGradient id="steel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f2f3f5"/>
+      <stop offset="0.35" stop-color="#c3c7cd"/>
+      <stop offset="0.7" stop-color="#868b93"/>
+      <stop offset="1" stop-color="#53575e"/>
+    </linearGradient>
+    <linearGradient id="steelDark" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#b9bdc3"/>
+      <stop offset="0.5" stop-color="#6e737b"/>
+      <stop offset="1" stop-color="#3d4046"/>
+    </linearGradient>
+    <linearGradient id="hot" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f0c3a0"/>
+      <stop offset="0.4" stop-color="#c97b4c"/>
+      <stop offset="1" stop-color="#6b3418"/>
+    </linearGradient>
+    <linearGradient id="pipeV" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#5a5e65"/>
+      <stop offset="0.4" stop-color="#e4e6e9"/>
+      <stop offset="1" stop-color="#6a6f77"/>
+    </linearGradient>
+    <linearGradient id="pipeHot" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#6b3418"/>
+      <stop offset="0.4" stop-color="#e9b48c"/>
+      <stop offset="1" stop-color="#7a3d1d"/>
+    </linearGradient>
+    <radialGradient id="volute" cx="0.38" cy="0.3" r="0.8">
+      <stop offset="0" stop-color="#f5f6f7"/>
+      <stop offset="0.5" stop-color="#a7acb3"/>
+      <stop offset="1" stop-color="#4c5057"/>
+    </radialGradient>
+  </defs>
+
+  <!-- ground shadow -->
+  <ellipse cx="380" cy="352" rx="330" ry="16" fill="#000" opacity="0.25"/>
+
+  <!-- shaft core visible between sections -->
+  <rect x="80" y="178" width="600" height="24" fill="url(#steelDark)"/>
+
+  <!-- ===== Turbine exhaust duct (down, left) ===== -->
+  <path d="M112 236 L112 318 L160 318 L160 236 Z" fill="url(#pipeHot)"/>
+  <rect x="104" y="316" width="64" height="12" rx="2" fill="#5b2c14"/>
+  <!-- ===== Turbine housing ===== -->
+  <rect x="88" y="118" width="128" height="144" rx="22" fill="url(#hot)"/>
+  <rect x="88" y="118" width="14" height="144" rx="6" fill="#4d2410" opacity="0.6"/>
+  <g stroke="#5b2c14" stroke-width="1.2" opacity="0.7">
+    <line x1="120" y1="122" x2="120" y2="258"/><line x1="150" y1="120" x2="150" y2="260"/><line x1="182" y1="122" x2="182" y2="258"/>
+  </g>
+  <!-- hot-gas inlet manifold (torus) and inlet pipe -->
+  <ellipse cx="152" cy="118" rx="70" ry="20" fill="url(#hot)" stroke="#5b2c14" stroke-width="1.5"/>
+  <rect x="134" y="38" width="36" height="72" fill="url(#pipeHot)"/>
+  <rect x="124" y="30" width="56" height="12" rx="2" fill="#5b2c14"/>
+  <g fill="#2b1308"><circle cx="132" cy="36" r="2.5"/><circle cx="152" cy="36" r="2.5"/><circle cx="172" cy="36" r="2.5"/></g>
+
+  <!-- ===== Bearing housing ===== -->
+  <rect x="214" y="150" width="52" height="80" rx="10" fill="url(#steel)"/>
+  <g fill="#3d4046"><circle cx="226" cy="160" r="2.5"/><circle cx="254" cy="160" r="2.5"/><circle cx="226" cy="220" r="2.5"/><circle cx="254" cy="220" r="2.5"/></g>
+
+  <!-- ===== Fuel pump ===== -->
+  <!-- inlet pipe from below -->
+  <rect x="282" y="250" width="34" height="74" fill="url(#pipeV)"/>
+  <rect x="274" y="318" width="50" height="12" rx="2" fill="#3d4046"/>
+  <!-- volute -->
+  <path d="M262 190 C262 112 312 84 352 84 C402 84 420 120 420 150 L420 190 C420 262 386 296 342 296 C294 296 262 262 262 190 Z" fill="url(#volute)"/>
+  <ellipse cx="340" cy="190" rx="44" ry="58" fill="none" stroke="#5f646b" stroke-width="2" opacity="0.7"/>
+  <ellipse cx="340" cy="190" rx="22" ry="30" fill="url(#steelDark)"/>
+  <!-- discharge pipe up -->
+  <rect x="368" y="40" width="34" height="58" fill="url(#pipeV)"/>
+  <rect x="360" y="32" width="50" height="12" rx="2" fill="#3d4046"/>
+  <g fill="#1f2125"><circle cx="368" cy="38" r="2.5"/><circle cx="385" cy="38" r="2.5"/><circle cx="402" cy="38" r="2.5"/></g>
+  <!-- blue band = fuel side -->
+  <rect x="262" y="186" width="6" height="8" fill="#2563c9"/>
+
+  <!-- ===== Interpropellant seal ===== -->
+  <rect x="418" y="160" width="36" height="60" rx="8" fill="url(#steel)"/>
+  <rect x="430" y="160" width="12" height="60" fill="#7a6fc9" opacity="0.55"/>
+
+  <!-- ===== LOX pump ===== -->
+  <path d="M452 190 C452 118 494 90 532 90 C578 90 598 124 598 156 L598 190 C598 258 566 290 526 290 C482 290 452 258 452 190 Z" fill="url(#volute)"/>
+  <ellipse cx="524" cy="190" rx="40" ry="54" fill="none" stroke="#5f646b" stroke-width="2" opacity="0.7"/>
+  <ellipse cx="524" cy="190" rx="20" ry="28" fill="url(#steelDark)"/>
+  <rect x="548" y="44" width="34" height="60" fill="url(#pipeV)"/>
+  <rect x="540" y="36" width="50" height="12" rx="2" fill="#3d4046"/>
+  <g fill="#1f2125"><circle cx="548" cy="42" r="2.5"/><circle cx="565" cy="42" r="2.5"/><circle cx="582" cy="42" r="2.5"/></g>
+  <!-- frost on LOX side -->
+  <g fill="#ffffff" opacity="0.55"><circle cx="500" cy="128" r="3"/><circle cx="560" cy="250" r="2.5"/><circle cx="476" cy="226" r="2"/><circle cx="586" cy="170" r="2.5"/></g>
+
+  <!-- ===== Axial LOX inlet duct ===== -->
+  <path d="M596 158 L680 136 L680 244 L596 222 Z" fill="url(#steel)"/>
+  <ellipse cx="680" cy="190" rx="14" ry="56" fill="url(#steelDark)"/>
+  <ellipse cx="680" cy="190" rx="8" ry="40" fill="#24262a"/>
+  <g fill="#1f2125"><circle cx="680" cy="138" r="2.5"/><circle cx="680" cy="242" r="2.5"/><circle cx="690" cy="190" r="2.5"/></g>
+  <rect x="592" y="186" width="6" height="8" fill="#0d8a8f"/>
+</svg>
