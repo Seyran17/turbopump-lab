@@ -20,7 +20,10 @@ python3 -m streamlit run app.py
 
 - **System visualization**: animated diagram of the turbopump showing pressure, temperature
   and mass flow at the inlet and outlet of every component, with the liquid propellants and
-  the hot gas shown separately
+  the hot gas shown separately. Combustion in the gas generator and main chamber, the exhaust
+  plume and the spinning turbine and pump rotors change with the operating conditions.
+  Click the fuel pump, LOX pump, turbine, gas generator or combustion chamber to inspect it:
+  an explanation, its operating conditions, its parameters and its governing equation
 - **Free-play mode**: change chamber pressure, mass flow, turbine inlet temperature, turbine
   pressure ratio, component efficiencies, mixture ratio and tank pressure, and see live results
   and parameter-sweep charts (press ▶ Play to step through each chart point by point)
@@ -31,8 +34,19 @@ python3 -m streamlit run app.py
   4. Investigate how the turbine pressure ratio affects overall performance
   5. Bonus missions: Damaged turbine, Heavy lifter
 - **Comparison mode**: two operating conditions side by side
+- **Live performance dashboard**: live graphs of chamber pressure, mass flow rate, turbine
+  temperature, pump power and thrust. The readings move to the model's operating point with a
+  first-order response and small sensor noise, like engine telemetry
 - **Validation and assumptions**: live mass and energy conservation checks, state points,
   and the full list of modeling assumptions
+
+## Controls and status indicators
+
+- Every parameter has a slider, a number box for typing an exact value, its unit, its minimum
+  and maximum, a reset-to-default button and a tooltip that explains it.
+- Green / yellow / red status indicators show every operating limit (turbine temperature,
+  shaft speed, gas-generator share, turbine outlet pressure, pump inlet pressure), whether the
+  inputs are inside the model's valid range, and the live mass and energy conservation checks.
 
 ## Thermodynamic model
 

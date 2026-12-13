@@ -50,6 +50,29 @@ COMPONENTS = {
 
 _IMG_CACHE = {}
 
+# Where moving parts sit inside each picture, as fractions of the picture (u from the left,
+# v from the top), and their radius as a fraction of the picture width.
+ROTORS = {
+    "turbine":  dict(comp="turbine", u=0.42, v=0.50, r=0.105, blades=14, color="rgba(255,214,140,0.85)"),
+    "fuel_pump": dict(comp="fuel_pump", u=0.70, v=0.555, r=0.10, blades=7, color="rgba(255,255,255,0.80)"),
+    "lox_pump": dict(comp="lox_pump", u=0.30, v=0.555, r=0.10, blades=7, color="rgba(255,255,255,0.80)"),
+}
+# Combustion zones inside the gas-generator and chamber pictures, and the nozzle exit
+FLAME_ZONES = {
+    "gg": dict(comp="gas_generator", u0=0.20, u1=0.60, v0=0.38, v1=0.66),
+    "chamber": dict(comp="chamber", u0=0.15, u1=0.60, v0=0.38, v1=0.68),
+}
+NOZZLE_EXIT = dict(comp="chamber", u=0.875, v=0.555)
+
+
+def _img_size(name):
+    p = COMP_DIR / name
+    try:
+        with Image.open(p) as im:
+            return im.size
+    except OSError:
+        return (700, 350)
+
 
 def _data_uri(im, quality=88):
     """Encode a PIL image as a compact WebP data URI (keeps transparency, much smaller than PNG)."""
@@ -308,6 +331,26 @@ def turbopump_diagram(r, x, running=True, n_frames=90, height=820):
                       for i, (name, (xs, ys, col)) in enumerate(PATHS.items())]
     fig._running = running
 
+    # Combustion flames, exhaust plume and spinning rotors are drawn by JavaScript on a
+    # canvas layered over the diagram (see _LOOP_JS). Their look depends on the operating
+    # conditions passed in fig._fx.
+    t_gg = (x.turbine_inlet_temp - 600.0) / 600.0          # 0 at 600 K, 1 at 1200 K
+    p_c = (x.chamber_pressure_bar - 30.0) / 190.0           # 0 at 30 bar, 1 at 220 bar
+    fig._fx = dict(
+        running=running,
+        boxes={k: dict(x0=v[1], y0=v[2], x1=v[3], y1=v[4], size=_img_size(v[0]))
+               for k, v in COMPONENTS.items()},
+        rotors=ROTORS, zones=FLAME_ZONES, nozzle=NOZZLE_EXIT,
+        gg_heat=float(np.clip(t_gg, 0, 1)),
+        gg_amount=float(np.clip(r["m_gg"] / 15.0, 0.25, 2.0)),
+        ch_heat=float(np.clip(p_c, 0, 1)),
+        ch_amount=float(np.clip(x.main_flow / 250.0, 0.3, 2.0)),
+        plume_len=float(np.clip(4.0 + 12.0 * r["thrust"] / 1.5e6, 4.0, 17.0)),
+        diamonds=int(np.clip(round(1 + np.log(max(x.chamber_pressure_bar, 1.5)) * 0.9), 2, 6)),
+        spin=float(np.clip(0.30 * r["shaft_rpm"] / 20000.0, 0.06, 0.7)),
+        hot=bool(x.turbine_inlet_temp > T_BLADE_LIMIT),
+    )
+
     fig.update_xaxes(visible=False, range=[0, 100], fixedrange=True)
     fig.update_yaxes(visible=False, range=[0, 100], fixedrange=True)
     fig.update_layout(height=height, margin=dict(l=10, r=10, t=12, b=10),
@@ -415,6 +458,127 @@ function pd(xs, ys, s) {
   }
   return [xs[xs.length-1], ys[ys.length-1], 0, 1];
 }
+// ---- picture geometry: where a point inside a component picture lands in data units
+function geo(comp) {
+  const b = FX.boxes[comp], L = gd._fullLayout._size, sx = L.w / 100, sy = L.h / 100;
+  const bw = (b.x1 - b.x0) * sx, bh = (b.y1 - b.y0) * sy;
+  const sc = Math.min(bw / b.size[0], bh / b.size[1]);
+  const iw = b.size[0] * sc, ih = b.size[1] * sc;
+  const cx = (b.x0 + b.x1) / 2 * sx, cy = (b.y0 + b.y1) / 2 * sy;
+  return {sx, sy, iw, ih, left: cx - iw / 2, bottom: cy - ih / 2, L};
+}
+function at(comp, u, v) { const g = geo(comp); return [(g.left + u * g.iw) / g.sx, (g.bottom + (1 - v) * g.ih) / g.sy]; }
+function lerp(a, b, t) { return a + (b - a) * t; }
+function rnd(i) { const s = Math.sin(i * 12.9898) * 43758.5453; return s - Math.floor(s); }
+function flameRGB(heat) {
+  // heat 0..1: deep red -> orange -> yellow-white
+  const h = Math.min(1, Math.max(0, heat));
+  if (h < 0.5) { const t = h / 0.5; return [200 + 55 * t, 45 + 105 * t, 15]; }
+  const t = (h - 0.5) / 0.5; return [255, 150 + 100 * t, 20 + 200 * t];
+}
+const cv = document.getElementById('fx'), ctx = cv.getContext('2d');
+function fitCanvas() {
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = gd.clientWidth * dpr; cv.height = gd.clientHeight * dpr;
+  cv.style.width = gd.clientWidth + 'px'; cv.style.height = gd.clientHeight + 'px';
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+// pixel position of a point (u, v) inside a component picture
+function pix(comp, u, v) {
+  const g = geo(comp), L = g.L;
+  return [L.l + g.left + u * g.iw, L.t + L.h - g.bottom - g.ih + v * g.ih, g];
+}
+function blob(x, y, r, rgb, a) {
+  const gr = ctx.createRadialGradient(x, y, 0, x, y, r);
+  gr.addColorStop(0, 'rgba(' + Math.round(Math.min(255, rgb[0] + 40)) + ',' + Math.round(Math.min(255, rgb[1] + 60)) + ',' + Math.round(Math.min(255, rgb[2] + 80)) + ',' + a.toFixed(3) + ')');
+  gr.addColorStop(0.45, 'rgba(' + Math.round(rgb[0]) + ',' + Math.round(rgb[1]) + ',' + Math.round(rgb[2]) + ',' + (a * 0.6).toFixed(3) + ')');
+  gr.addColorStop(1, 'rgba(' + Math.round(rgb[0]) + ',' + Math.round(rgb[1] * 0.5) + ',0,0)');
+  ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.fill();
+}
+function flame(zone, n, heat, speed, frame, seed) {
+  const z = FX.zones[zone], g = geo(z.comp);
+  const H = (z.v1 - z.v0) * g.ih;
+  for (let k = 0; k < n; k++) {
+    const r1 = rnd(seed + k), r2 = rnd(seed + 7 * k + 3), r3 = rnd(seed + 13 * k + 5);
+    const s = (((r1 + frame * speed * (0.6 + 0.8 * r2)) % 1) + 1) % 1;      // 0 at injector, 1 at exit
+    const u = lerp(z.u0, z.u1, s);
+    const v = lerp(z.v0, z.v1, 0.5 + (r2 - 0.5) * (0.85 - 0.45 * s) + 0.05 * Math.sin(frame * 0.4 + 9 * r3));
+    const p = pix(z.comp, u, v);
+    const flick = 0.7 + 0.3 * Math.sin(frame * 0.9 + 17 * r3);
+    const rad = H * (0.16 + 0.14 * r3) * (1.05 - 0.35 * s) * flick;
+    blob(p[0], p[1], rad, flameRGB(heat * (1 - 0.35 * s) + 0.15 * r3), (0.30 + 0.25 * heat) * flick * (1 - 0.4 * s));
+  }
+}
+function rotor(name, angle) {
+  const R = FX.rotors[name], p = pix(R.comp, R.u, R.v), g = p[2], rad = R.r * g.iw;
+  ctx.strokeStyle = R.color; ctx.lineWidth = Math.max(1.5, rad * 0.07); ctx.lineCap = 'round';
+  for (let k = 0; k < R.blades; k++) {
+    const a = angle + 2 * Math.PI * k / R.blades;
+    ctx.beginPath();
+    ctx.moveTo(p[0] + 0.3 * rad * Math.cos(a), p[1] + 0.3 * rad * Math.sin(a));
+    ctx.quadraticCurveTo(p[0] + 0.75 * rad * Math.cos(a + 0.25), p[1] + 0.75 * rad * Math.sin(a + 0.25),
+                         p[0] + rad * Math.cos(a + 0.55), p[1] + rad * Math.sin(a + 0.55));
+    ctx.stroke();
+  }
+}
+function effects(frame) {
+  if (!FX.running) return;
+  if (cv.width !== Math.round(gd.clientWidth * (window.devicePixelRatio || 1))) fitCanvas();
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.globalCompositeOperation = 'lighter';
+  // combustion in the gas generator: colour follows the turbine inlet temperature, size the GG flow
+  flame('gg', Math.round(9 + 9 * FX.gg_amount), FX.gg_heat, 0.020 * (0.6 + 0.4 * FX.gg_amount), frame, 11);
+  // combustion in the main chamber: brightness follows chamber pressure, size the main flow
+  flame('chamber', Math.round(10 + 12 * FX.ch_amount), 0.55 + 0.45 * FX.ch_heat, 0.024 * (0.6 + 0.4 * FX.ch_amount), frame, 31);
+  // exhaust plume leaving the nozzle: its length follows the thrust
+  const e = pix(FX.nozzle.comp, FX.nozzle.u, FX.nozzle.v), pg = e[2], sx = pg.sx;
+  const len = FX.plume_len * sx, halfH = 0.28 * pg.ih, hot = flameRGB(0.45 + 0.5 * FX.ch_heat);
+  for (let k = 0; k < 30; k++) {
+    const r1 = rnd(70 + k), r2 = rnd(91 + 3 * k);
+    const s = (((r1 + frame * 0.035 * (0.7 + 0.6 * r2)) % 1) + 1) % 1;
+    blob(e[0] + s * len, e[1] + (r2 - 0.5) * 2 * halfH * (0.5 + 0.9 * s) + 2 * Math.sin(frame * 0.5 + 10 * r1),
+         halfH * (0.45 + 0.6 * s), hot, 0.42 * (1 - s));
+  }
+  // shock diamonds in the plume (more at higher chamber pressure)
+  for (let k = 0; k < FX.diamonds; k++) {
+    const f = (k + 0.6) / (FX.diamonds + 0.5), w = halfH * (0.55 - 0.3 * f);
+    const x0 = e[0] + f * len * 0.8, a = 0.55 * (1 - 0.6 * f) * (0.85 + 0.15 * Math.sin(frame * 0.8 + k));
+    ctx.fillStyle = 'rgba(255,245,215,' + a.toFixed(3) + ')';
+    ctx.beginPath(); ctx.moveTo(x0 - w * 1.4, e[1]); ctx.lineTo(x0, e[1] - w * 0.8);
+    ctx.lineTo(x0 + w * 1.4, e[1]); ctx.lineTo(x0, e[1] + w * 0.8); ctx.closePath(); ctx.fill();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  // turbine and pump impellers spin at a rate set by the shaft speed
+  for (const name of ['turbine', 'fuel_pump', 'lox_pump'])
+    rotor(name, frame * FX.spin * (name === 'lox_pump' ? -1 : 1));
+  // overheating: pulse a red glow on the turbine
+  if (FX.hot) {
+    const p = pix('turbine', 0.42, 0.5), a = 0.25 + 0.2 * Math.sin(frame * 0.3);
+    ctx.globalCompositeOperation = 'lighter'; blob(p[0], p[1], p[2].ih * 0.6, [255, 30, 0], a);
+    ctx.globalCompositeOperation = 'source-over';
+  }
+}
+
+// ---- clickable components: transparent hotspots over each picture + an info panel
+function placeHotspots() {
+  for (const el of document.querySelectorAll('.hot')) {
+    const g = geo(el.dataset.comp), L = g.L;
+    el.style.left = (L.l + g.left) + 'px';
+    el.style.top = (L.t + L.h - g.bottom - g.ih) + 'px';
+    el.style.width = g.iw + 'px'; el.style.height = g.ih + 'px';
+  }
+}
+function openPanel(comp) {
+  const info = INFO[comp]; if (!info) return;
+  const p = document.getElementById('panel');
+  p.innerHTML = info; p.style.display = 'block';
+  p.querySelector('.x').onclick = () => { p.style.display = 'none'; };
+}
+for (const el of document.querySelectorAll('.hot')) el.onclick = () => openPanel(el.dataset.comp);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') document.getElementById('panel').style.display = 'none'; });
+window.addEventListener('resize', () => { placeHotspots(); fitCanvas(); });
+placeHotspots(); fitCanvas();
+
 let frame = 0;
 function tick() {
   frame += 1;
@@ -445,21 +609,143 @@ function tick() {
   }
   if (Li.length) Plotly.restyle(gd, L, Li);
   if (Gi.length) Plotly.restyle(gd, G, Gi);
+  effects(frame);
 }
 const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-if (RUNNING && !still) setInterval(tick, 60);
+if (RUNNING && !still) setInterval(tick, 60); else if (RUNNING) effects(0);
 """
 
 
+_PANEL_CSS = """
+html,body{margin:0;background:transparent;overflow:hidden;font-family:"Source Sans Pro",Arial,sans-serif}
+#wrap{position:relative}
+#fx{z-index:2}.hot{z-index:3}#hint{z-index:3}
+.hot{position:absolute;border-radius:12px;cursor:pointer;outline:2px dashed transparent;transition:outline-color .15s,background .15s}
+.hot:hover{outline-color:#ff4f00;background:rgba(255,79,0,0.07)}
+.hot:hover::after{content:"Click to inspect";position:absolute;left:50%;top:-22px;transform:translateX(-50%);
+  background:#111;color:#fff;font-size:12px;padding:2px 8px;border-radius:6px;white-space:nowrap}
+#panel{display:none;position:absolute;top:10px;right:10px;width:360px;max-height:calc(100% - 20px);overflow:auto;
+  background:#ffffff;color:#1b1f2a;border:1px solid #d0d3d9;border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.35);
+  padding:14px 16px;font-size:13.5px;line-height:1.4;z-index:10}
+#panel h3{margin:0 26px 4px 0;font-size:18px}
+#panel .role{color:#3a4356;margin:0 0 10px}
+#panel h4{margin:12px 0 4px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:#e8590c}
+#panel table{width:100%;border-collapse:collapse}
+#panel td{padding:3px 4px;border-bottom:1px solid #eceef1}
+#panel td:last-child{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+#panel .eq{background:#f2f3f5;border-radius:8px;padding:6px 8px;font-family:Menlo,Consolas,monospace;font-size:12.5px}
+#panel .x{position:absolute;top:8px;right:10px;border:none;background:none;font-size:22px;cursor:pointer;color:#6b7280}
+#panel .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
+#hint{position:absolute;left:12px;top:8px;font-size:12px;color:#6b7280;background:rgba(255,255,255,.8);
+  padding:2px 8px;border-radius:6px}
+"""
+
+CLICKABLE = ("fuel_pump", "lox_pump", "turbine", "gas_generator", "chamber")
+
+
+def _rows(pairs):
+    return "<table>" + "".join(f"<tr><td>{a}</td><td>{b}</td></tr>" for a, b in pairs) + "</table>"
+
+
+def _state_rows(st, label):
+    return [(f"{label} pressure", f"{st['P']/BAR:.1f} bar"), (f"{label} temperature", f"{st['T']:.1f} K"),
+            (f"{label} mass flow", f"{st['m']:.2f} kg/s")]
+
+
+def component_info(r, x):
+    """HTML for the inspection panel of each clickable component."""
+    from physics import properties as pr
+    S = r["states"]
+    dot = lambda ok: f'<span class="dot" style="background:{"#16a34a" if ok else "#dc2626"}"></span>'
+    info = {}
+
+    def card(title, role, conditions, params, eq, note=""):
+        return (f'<button class="x" title="Close">×</button><h3>{title}</h3><p class="role">{role}</p>'
+                f'<h4>Operating conditions</h4>{_rows(conditions)}'
+                f'<h4>Component parameters</h4>{_rows(params)}'
+                f'<h4>Governing equation</h4><div class="eq">{eq}</div>'
+                + (f'<p class="role" style="margin-top:8px">{note}</p>' if note else ""))
+
+    for key, title, liquid, rho, w in (("fuel_pump", "Fuel pump (RP-1)", "RP-1 kerosene", pr.RHO_RP1, r["w_fuel_pump"]),
+                                       ("lox_pump", "LOX pump", "liquid oxygen", pr.RHO_LOX, r["w_lox_pump"])):
+        name = "Fuel" if key == "fuel_pump" else "LOX"
+        i, o = S[f"{name} pump inlet"], S[f"{name} pump outlet"]
+        info[key] = card(
+            title,
+            f"Centrifugal pump that raises {liquid} from tank pressure to the injector feed pressure. "
+            f"It also supplies its share of the gas-generator bleed. It is driven by the turbine on a shared shaft.",
+            _state_rows(i, "Inlet") + _state_rows(o, "Outlet"),
+            [("Pressure rise ΔP", f"{r['dp']/BAR:.1f} bar"), ("Liquid density ρ", f"{rho:.0f} kg/m³"),
+             ("Efficiency η", f"{100*r['pump_eff_used']:.1f} %"), ("Shaft power in", f"{w/1e6:.3f} MW"),
+             ("Ideal (isentropic) power", f"{w*r['pump_eff_used']/1e6:.3f} MW"),
+             ("Temperature rise from losses", f"{o['T']-i['T']:.2f} K"),
+             ("Shaft speed", f"{r['shaft_rpm']:,.0f} rpm")],
+            "W = ṁ · ΔP / (ρ · η)",
+            "Incompressible, adiabatic SSSF device. The work lost to inefficiency heats the liquid slightly.")
+
+    ti, to = S["Turbine inlet"], S["Turbine outlet"]
+    info["turbine"] = card(
+        "Turbine",
+        "Extracts work from the hot gas-generator gas and drives both pumps through the shared shaft. "
+        "The expanded gas is then dumped overboard.",
+        _state_rows(ti, "Inlet") + _state_rows(to, "Outlet"),
+        [("Pressure ratio P_in/P_out", f"{x.turbine_pressure_ratio:.1f}"),
+         ("Isentropic efficiency", f"{100*x.turbine_eff:.0f} %"),
+         ("Isentropic outlet temperature", f"{r['turbine_t_out_s']:.1f} K"),
+         ("Specific work w", f"{r['turbine_specific_work']/1e3:.1f} kJ/kg"),
+         ("Power output", f"{r['w_turbine']/1e6:.3f} MW"),
+         ("Mechanical efficiency", f"{100*pr.MECH_EFFICIENCY:.0f} %"),
+         ("Shaft speed", f"{r['shaft_rpm']:,.0f} rpm"),
+         (f"{dot(x.turbine_inlet_temp <= pr.T_BLADE_LIMIT)}Blade temperature margin",
+          f"{pr.T_BLADE_LIMIT - x.turbine_inlet_temp:+.0f} K")],
+        "w = cp · T_in · [1 − PR^(−(γ−1)/γ)] · η_t",
+        f"Ideal gas, cp = {pr.CP_GG/1000:.1f} kJ/kg·K, γ = {pr.GAMMA_GG}.")
+
+    s_f = 1 / (1 + pr.GG_MIXTURE_RATIO)
+    info["gas_generator"] = card(
+        "Gas generator",
+        "Small combustor that burns a fuel-rich bleed of both propellants to make the turbine's drive gas. "
+        "Running fuel-rich keeps the gas cool enough for the turbine blades.",
+        [("Fuel in", f"{s_f*r['m_gg']:.2f} kg/s"), ("LOX in", f"{(1-s_f)*r['m_gg']:.2f} kg/s"),
+         ("Gas out (to turbine)", f"{r['m_gg']:.2f} kg/s"), ("Outlet pressure", f"{ti['P']/BAR:.1f} bar"),
+         ("Outlet temperature", f"{ti['T']:.0f} K")],
+        [("Mixture ratio O/F", f"{pr.GG_MIXTURE_RATIO:.2f} (fuel-rich)"),
+         ("Share of pumped propellant", f"{100*r['gg_fraction']:.2f} %"),
+         (f"{dot(r['gg_fraction'] <= pr.GG_FRACTION_LIMIT)}Share limit", f"{100*pr.GG_FRACTION_LIMIT:.0f} %"),
+         ("Pressure vs pump discharge", f"{100*pr.GG_PRESSURE_FACTOR:.0f} %")],
+        "η_mech · ṁ_GG · w = W_fuel pump + W_LOX pump",
+        "The gas-generator flow is set by the shaft power balance. Its combustion chemistry is not modeled: "
+        "it is treated as a hot-gas source at the chosen temperature.")
+
+    info["chamber"] = card(
+        "Main combustion chamber and nozzle",
+        "Burns the main propellant flow at chamber pressure. The hot gas expands through the nozzle to make thrust.",
+        [("Chamber pressure", f"{x.chamber_pressure_bar:.1f} bar"), ("Chamber temperature", f"{pr.T_CHAMBER:.0f} K"),
+         ("Main propellant flow", f"{x.main_flow:.1f} kg/s"), ("Fuel / LOX", f"{r['m_main_fuel']:.1f} / {r['m_main_lox']:.1f} kg/s"),
+         ("Exit pressure (ambient)", f"{pr.P_AMBIENT_BAR:.1f} bar")],
+        [("Mixture ratio O/F", f"{x.mixture_ratio:.2f}"), ("Exit velocity", f"{r['v_exit']:,.0f} m/s"),
+         ("Thrust (sea level)", f"{r['thrust']/1e3:,.0f} kN"), ("Delivered Isp", f"{r['isp']:.1f} s"),
+         ("Ideal Isp (no GG loss)", f"{r['isp_ideal']:.1f} s"), ("Engine efficiency", f"{100*r['engine_eff']:.1f} %")],
+        "v_e = √( 2γ/(γ−1) · R · T_c · [1 − (P_a/P_c)^((γ−1)/γ)] )",
+        f"Isentropic nozzle expansion, γ = {pr.GAMMA_CHAMBER}, R = {pr.R_CHAMBER:.0f} J/kg·K.")
+    return info
+
+
 def turbopump_diagram_html(r, x, running=True, height=820):
-    """HTML page with the diagram, animated continuously while the turbopump runs."""
+    """HTML page with the diagram, animated continuously while the turbopump runs.
+    Components are clickable: clicking one opens a panel with its details."""
     import json
     fig = turbopump_diagram(r, x, running, height=height)
-    meta, run = fig._flow_meta, fig._running
+    meta, run, fx = fig._flow_meta, fig._running, fig._fx
     fig_json = fig.to_json()
-    return (f'<html><head><script src="{PLOTLY_JS}"></script>'
-            f'<style>html,body{{margin:0;background:transparent;overflow:hidden}}</style></head>'
-            f'<body><div id="diagram" style="width:100%;height:{height}px"></div><script>'
-            f'const FIG = {fig_json}; const META = {json.dumps(meta)}; '
+    info = component_info(r, x) if running else {}
+    hots = "".join(f'<div class="hot" data-comp="{c}" title="Click to inspect"></div>' for c in CLICKABLE) if running else ""
+    hint = '<div id="hint">Click any component to inspect it</div>' if running else ""
+    return (f'<html><head><script src="{PLOTLY_JS}"></script><style>{_PANEL_CSS}</style></head>'
+            f'<body><div id="wrap"><div id="diagram" style="width:100%;height:{height}px"></div>'
+            f'<canvas id="fx" style="position:absolute;left:0;top:0;pointer-events:none"></canvas>'
+            f'{hots}{hint}<div id="panel"></div></div><script>'
+            f'const FIG = {fig_json}; const META = {json.dumps(meta)}; const FX = {json.dumps(fx)}; '
+            f'const INFO = {json.dumps(info)}; '
             f'const RUNNING = {"true" if run else "false"};'
             f'{_LOOP_JS}</script></body></html>')
