@@ -63,3 +63,21 @@ BAR = 1.0e5                   # 1 bar in Pa
 M_DESIGN = 250.0              # main flow at the pump's best efficiency point at DP_REF [kg/s]
 ETA_PUMP_PEAK = 0.80          # best (peak) pump efficiency [-]
 PUMP_CURVE_K = 2.5            # how quickly efficiency falls away from the best point [-]
+
+# ---------------------------------------------------------------------------
+# Valid operating range of the model (inputs outside these are extrapolation)
+# and the caution band used for the green / yellow / red status indicators.
+# ---------------------------------------------------------------------------
+MODEL_RANGES = {
+    "chamber_pressure_bar": (30.0, 220.0),
+    "main_flow": (50.0, 500.0),
+    "turbine_inlet_temp": (600.0, 1200.0),
+    "turbine_pressure_ratio": (2.0, 40.0),
+    "turbine_eff": (0.30, 0.90),
+    "pump_eff": (0.40, 0.90),
+    "mixture_ratio": (2.0, 3.0),
+    "tank_pressure_bar": (1.0, 6.0),
+}
+CAUTION_MARGIN = 0.10         # yellow when a quantity is within 10 % of its limit
+RESIDUAL_OK = 1e-9            # conservation check: green below this relative error
+RESIDUAL_CAUTION = 1e-6       # yellow below this, red above

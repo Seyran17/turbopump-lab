@@ -150,6 +150,63 @@ def warnings(x: Inputs, r: dict) -> list:
     return out
 
 
+def status_checks(x: Inputs, r: dict) -> list:
+    """Green / yellow / red status of every operating limit, the model's valid range and
+    the conservation checks. Each item: dict(name, value, limit, level, message), where
+    level is "ok", "caution" or "fail"."""
+    m = pr.CAUTION_MARGIN
+    out = []
+
+    def add(name, value, limit, level, message=""):
+        out.append(dict(name=name, value=value, limit=limit, level=level, message=message))
+
+    def upper(name, val, lim, fmt, unit, msg):
+        lvl = "fail" if val > lim else ("caution" if val > (1 - m) * lim else "ok")
+        add(name, f"{fmt.format(val)} {unit}".strip(), f"≤ {fmt.format(lim)} {unit}".strip(), lvl,
+            msg if lvl != "ok" else "")
+
+    def lower(name, val, lim, fmt, unit, msg):
+        lvl = "fail" if val < lim else ("caution" if val < (1 + m) * lim else "ok")
+        add(name, f"{fmt.format(val)} {unit}".strip(), f"≥ {fmt.format(lim)} {unit}".strip(), lvl,
+            msg if lvl != "ok" else "")
+
+    upper("Turbine inlet temperature", x.turbine_inlet_temp, pr.T_BLADE_LIMIT, "{:.0f}", "K",
+          "Turbine blades are near or above their temperature limit.")
+    upper("Shaft speed", r["shaft_rpm"], pr.N_MAX_RPM, "{:,.0f}", "rpm",
+          "Shaft speed is near or above the overspeed limit.")
+    upper("Gas-generator share", 100 * r["gg_fraction"], 100 * pr.GG_FRACTION_LIMIT, "{:.2f}", "%",
+          "A large share of propellant is burned only to drive the turbine.")
+    lower("Turbine outlet pressure", r["turbine_p_out"] / pr.BAR, pr.P_AMBIENT_BAR, "{:.2f}", "bar",
+          "Turbine exhaust is close to or below ambient pressure; lower the pressure ratio.")
+    lower("Pump inlet (tank) pressure", x.tank_pressure_bar, pr.P_TANK_MIN_BAR, "{:.1f}", "bar",
+          "Low pump inlet pressure: cavitation risk.")
+
+    # Inputs inside the range the model is set up for
+    outside = [k for k, (lo, hi) in pr.MODEL_RANGES.items()
+               if not lo - 1e-9 <= getattr(x, k) <= hi + 1e-9]
+    if x.pump_eff_curve and not 0.6 <= r["pump_flow_ratio"] <= 1.4:
+        outside.append("pump flow coefficient")
+    add("Model valid range", "inside" if not outside else f"{len(outside)} outside",
+        "all inputs in range", "fail" if outside else "ok",
+        ("Outside the model's valid range: " + ", ".join(o.replace("_", " ") for o in outside)
+         + ". Results are an extrapolation.") if outside else "")
+
+    # Conservation checks
+    for name, res, ref in (("Energy balance (shaft)", r["res_energy"], r["w_pumps"]),
+                           ("Mass balance", r["res_mass"], r["m_total"]),
+                           ("Turbine first law", r["res_turbine_first_law"], r["w_turbine"])):
+        rel = abs(res) / abs(ref) if ref else abs(res)
+        lvl = "ok" if rel < pr.RESIDUAL_OK else ("caution" if rel < pr.RESIDUAL_CAUTION else "fail")
+        add(name, f"{rel:.1e}", f"< {pr.RESIDUAL_OK:.0e}", lvl,
+            "" if lvl == "ok" else f"{name} check failed: relative error {rel:.1e}.")
+    return out
+
+
+def overall_level(checks) -> str:
+    levels = [c["level"] for c in checks]
+    return "fail" if "fail" in levels else ("caution" if "caution" in levels else "ok")
+
+
 def sweep(x: Inputs, field: str, values) -> dict:
     """Vary one input over `values`, keeping the others fixed. Returns arrays of key outputs."""
     keys = ["gg_fraction", "m_gg", "w_pumps", "turbine_t_out", "isp", "thrust", "shaft_rpm",
