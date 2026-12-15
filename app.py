@@ -10,15 +10,12 @@ mission rules in missions.py, and drawing code in visuals.py.
 import base64
 from pathlib import Path
 
-import plotly.graph_objects as go
-from plotly.subplots import make_subplots
 
 import numpy as np
 import pandas as pd
 import streamlit as st
 
 from physics import Inputs, solve, warnings, sweep, status_checks, overall_level
-from physics import properties as PR
 from physics.properties import BAR
 import missions as M
 import visuals as V
@@ -211,86 +208,14 @@ st.markdown(STATUS_CSS, unsafe_allow_html=True)
 # ---------------------------------------------------------------------------
 # Live performance dashboard
 # ---------------------------------------------------------------------------
-# The steady-state model gives the operating point the engine is heading to. The live
-# readings follow it with a first-order response (time constant TAU) plus small sensor
-# noise, the way real engine telemetry settles after a start or a throttle change.
-DASH_DT = 0.5                 # seconds between readings
-DASH_WINDOW = 60.0            # seconds of history shown
-TAU = {"pc": 1.0, "flow": 0.8, "t_turb": 1.5, "pump": 0.8, "thrust": 1.0, "gg": 0.8}
-DASH_OFF = {"pc": PR.P_AMBIENT_BAR, "flow": 0.0, "t_turb": 300.0, "pump": 0.0, "thrust": 0.0, "gg": 0.0}
-
-
-def _dash_targets(x, r, running):
-    if not running or r is None:
-        return dict(DASH_OFF)
+# The steady-state model gives the operating point the engine is heading to. The browser
+# then produces a reading every 0.1 s that follows it with a first-order response plus small
+# sensor noise (see visuals.dashboard_html), the way real engine telemetry settles after a
+# start or a throttle change. Running it in the page means the charts update smoothly in
+# place, with no server round trip per reading.
+def dash_targets(x, r):
     return {"pc": x.chamber_pressure_bar, "flow": r["m_total"], "t_turb": x.turbine_inlet_temp,
             "pump": r["w_pumps"] / 1e6, "thrust": r["thrust"] / 1e3, "gg": r["m_gg"]}
-
-
-def _dash_step(x, r, running):
-    d = st.session_state.setdefault("dash", {"t": 0.0, "y": dict(DASH_OFF), "hist": []})
-    target = _dash_targets(x, r, running)
-    rng = np.random.default_rng()
-    d["t"] += DASH_DT
-    for k, tgt in target.items():
-        d["y"][k] += (tgt - d["y"][k]) * (1.0 - np.exp(-DASH_DT / TAU[k]))
-    reading = {k: v * (1.0 + 0.004 * rng.standard_normal()) if v > 0 else v for k, v in d["y"].items()}
-    reading["t"] = d["t"]
-    d["hist"].append(reading)
-    d["hist"] = [h for h in d["hist"] if h["t"] >= d["t"] - DASH_WINDOW]
-    return d
-
-
-def dashboard_figure(hist):
-    t = [h["t"] for h in hist]
-    panels = [("pc", "Chamber pressure (bar)", V.HOT, None),
-              ("flow", "Total mass flow rate (kg/s)", V.LOX, None),
-              ("t_turb", "Turbine inlet temperature (K)", "#c42b1c", (PR.T_BLADE_LIMIT, "Blade limit")),
-              ("pump", "Pump power (MW)", V.FUEL, None),
-              ("thrust", "Thrust (kN)", "#7c3aed", None),
-              ("gg", "Gas-generator flow (kg/s)", V.GRAY, None)]
-    fig = make_subplots(rows=3, cols=2, subplot_titles=[p[1] for p in panels],
-                        vertical_spacing=0.11, horizontal_spacing=0.08)
-    for i, (k, title, color, limit) in enumerate(panels):
-        row, col = i // 2 + 1, i % 2 + 1
-        ys = [h[k] for h in hist]
-        fig.add_trace(go.Scatter(x=t, y=ys, mode="lines", line=dict(color=color, width=2.4),
-                                 hovertemplate="%{y:.2f} at %{x:.1f} s<extra></extra>"), row=row, col=col)
-        if ys:
-            fig.add_trace(go.Scatter(x=[t[-1]], y=[ys[-1]], mode="markers+text", text=[f"{ys[-1]:,.1f}"],
-                                     textposition="middle left", marker=dict(size=9, color=color),
-                                     hoverinfo="skip"), row=row, col=col)
-        if limit:
-            fig.add_hline(y=limit[0], line=dict(color="#dc2626", dash="dash", width=1.5),
-                          annotation_text=limit[1], annotation_position="top left", row=row, col=col)
-        top = max(ys + [limit[0] if limit else 0, 1e-6]) * 1.15
-        fig.update_yaxes(range=[0, top], row=row, col=col)
-    t_end = t[-1] if t else DASH_WINDOW
-    fig.update_xaxes(range=[max(0.0, t_end - DASH_WINDOW), max(DASH_WINDOW, t_end)], title_text="Time (s)",
-                     title_standoff=2)
-    fig.update_layout(height=760, showlegend=False, margin=dict(l=10, r=10, t=40, b=10),
-                      transition=dict(duration=0))
-    return fig
-
-
-@st.fragment(run_every=DASH_DT)
-def live_dashboard():
-    x = inputs_from_state("main")
-    r, err = safe_solve(x)
-    running = st.session_state.get("dash_run", True) and err is None
-    d = _dash_step(x, r, running)
-    y = d["y"]
-    c = st.columns(5)
-    c[0].metric("Chamber pressure", f"{y['pc']:.1f} bar")
-    c[1].metric("Mass flow rate", f"{y['flow']:.1f} kg/s")
-    c[2].metric("Turbine temperature", f"{y['t_turb']:.0f} K")
-    c[3].metric("Pump power", f"{y['pump']:.2f} MW")
-    c[4].metric("Thrust", f"{y['thrust']:,.0f} kN")
-    settled = all(abs(y[k] - v) <= 0.01 * max(abs(v), 1.0) for k, v in _dash_targets(x, r, running).items())
-    state = ("Running · steady state" if settled else "Running · settling") if running else (
-        "Shut down" if settled else "Shutting down")
-    st.caption(f"Engine: **{state}** · t = {d['t']:.1f} s · readings every {DASH_DT:.1f} s")
-    st.plotly_chart(dashboard_figure(d["hist"]), width="stretch", key="dash_chart")
 
 
 # ---------------------------------------------------------------------------
@@ -544,19 +469,23 @@ with st.container(key="page_" + mode.replace(" ", "_")):
         st.caption("Live telemetry of the engine. Change any operating condition in the sidebar and "
                    "watch the readings move to the new operating point. The model gives the steady "
                    "operating point; the readings approach it with a first-order response "
-                   "(time constants 0.8–1.5 s) and small sensor noise, like real engine telemetry.")
+                   "(time constants 0.8–1.5 s) and small sensor noise, like real engine telemetry. "
+                   "A new reading is taken every 0.1 s.")
         st.sidebar.subheader("Operating conditions")
         x = input_panel("main", container=st.sidebar)
         r, err = safe_solve(x)
         c1, c2, _ = st.columns([1.3, 1, 3], vertical_alignment="center")
         c1.toggle("Engine running", value=True, key="dash_run")
         if c2.button("Clear graphs"):
-            st.session_state.pop("dash", None)
+            st.session_state.dash_clear = st.session_state.get("dash_clear", 0) + 1
         if err:
             st.error(err)
         else:
             status_panel(x, r, compact=True)
-        live_dashboard()
+        running = st.session_state.dash_run and err is None
+        target = dash_targets(x, r) if err is None else {}
+        st.iframe(V.dashboard_html(target, running, st.session_state.get("dash_clear", 0), height=640),
+                  height=760)
 
     # ---------------------------------------------------------------------------
     # 6. Validation and assumptions

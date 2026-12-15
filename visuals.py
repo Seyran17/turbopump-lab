@@ -53,9 +53,18 @@ _IMG_CACHE = {}
 # Where moving parts sit inside each picture, as fractions of the picture (u from the left,
 # v from the top), and their radius as a fraction of the picture width.
 ROTORS = {
-    "turbine":  dict(comp="turbine", u=0.42, v=0.50, r=0.105, blades=14, color="rgba(255,214,140,0.85)"),
-    "fuel_pump": dict(comp="fuel_pump", u=0.70, v=0.555, r=0.10, blades=7, color="rgba(255,255,255,0.80)"),
-    "lox_pump": dict(comp="lox_pump", u=0.30, v=0.555, r=0.10, blades=7, color="rgba(255,255,255,0.80)"),
+    # pumps: the impeller is cut out of the picture as a circle centred exactly on its hub
+    # (assets/components/rotor_pump*.webp) and spun about that point
+    "fuel_pump": dict(comp="fuel_pump", u=433.0 / 700, v=334.5 / 603, r=124.0 / 700, squash=1.0,
+                      sprite="rotor_pump.webp", dir=1),
+    "lox_pump":  dict(comp="lox_pump", u=267.0 / 700, v=334.5 / 603, r=124.0 / 700, squash=1.0,
+                      sprite="rotor_pump_lox.webp", dir=-1),
+    # turbine: a bladed disc on the shaft axis, seen slightly from the side, with the hub,
+    # shaft and bearing collar drawn back on top of it
+    "turbine":   dict(comp="turbine", u=359.0 / 700, v=174.0 / 331, r=106.0 / 700, squash=0.95,
+                      sprite="rotor_turbine.webp", dir=1,
+                      hub=dict(sprite="turbine_hub.webp", u0=330.0 / 700, v0=130.0 / 331,
+                               u1=476.0 / 700, v1=224.0 / 331)),
 }
 # Combustion zones inside the gas-generator and chamber pictures, and the nozzle exit
 FLAME_ZONES = {
@@ -79,6 +88,15 @@ def _data_uri(im, quality=88):
     buf = io.BytesIO()
     im.save(buf, format="WEBP", quality=quality, method=6)
     return "data:image/webp;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def _asset_uri(name):
+    """A pre-made .webp sprite in assets/components as a data URI (None if missing)."""
+    key = "sprite:" + name
+    if key not in _IMG_CACHE:
+        p = COMP_DIR / name
+        _IMG_CACHE[key] = ("data:image/webp;base64," + base64.b64encode(p.read_bytes()).decode()) if p.exists() else None
+    return _IMG_CACHE[key]
 
 
 def _img(name):
@@ -341,13 +359,15 @@ def turbopump_diagram(r, x, running=True, n_frames=90, height=820):
         boxes={k: dict(x0=v[1], y0=v[2], x1=v[3], y1=v[4], size=_img_size(v[0]))
                for k, v in COMPONENTS.items()},
         rotors=ROTORS, zones=FLAME_ZONES, nozzle=NOZZLE_EXIT,
+        sprites={n: _asset_uri(n) for n in ("rotor_pump.webp", "rotor_pump_lox.webp",
+                                             "rotor_turbine.webp", "turbine_hub.webp")},
         gg_heat=float(np.clip(t_gg, 0, 1)),
         gg_amount=float(np.clip(r["m_gg"] / 15.0, 0.25, 2.0)),
         ch_heat=float(np.clip(p_c, 0, 1)),
         ch_amount=float(np.clip(x.main_flow / 250.0, 0.3, 2.0)),
         plume_len=float(np.clip(4.0 + 12.0 * r["thrust"] / 1.5e6, 4.0, 17.0)),
         diamonds=int(np.clip(round(1 + np.log(max(x.chamber_pressure_bar, 1.5)) * 0.9), 2, 6)),
-        spin=float(np.clip(0.30 * r["shaft_rpm"] / 20000.0, 0.06, 0.7)),
+        spin=float(np.clip(0.30 * r["shaft_rpm"] / 20000.0, 0.06, 0.55)),   # rad per 60 ms
         hot=bool(x.turbine_inlet_temp > T_BLADE_LIMIT),
     )
 
@@ -509,16 +529,28 @@ function flame(zone, n, heat, speed, frame, seed) {
     blob(p[0], p[1], rad, flameRGB(heat * (1 - 0.35 * s) + 0.15 * r3), (0.30 + 0.25 * heat) * flick * (1 - 0.4 * s));
   }
 }
+const SPRITES = {};
+for (const [k, uri] of Object.entries(FX.sprites || {})) if (uri) { const im = new Image(); im.src = uri; SPRITES[k] = im; }
+function ready(im) { return im && im.complete && im.naturalWidth > 0; }
 function rotor(name, angle) {
-  const R = FX.rotors[name], p = pix(R.comp, R.u, R.v), g = p[2], rad = R.r * g.iw;
-  ctx.strokeStyle = R.color; ctx.lineWidth = Math.max(1.5, rad * 0.07); ctx.lineCap = 'round';
-  for (let k = 0; k < R.blades; k++) {
-    const a = angle + 2 * Math.PI * k / R.blades;
-    ctx.beginPath();
-    ctx.moveTo(p[0] + 0.3 * rad * Math.cos(a), p[1] + 0.3 * rad * Math.sin(a));
-    ctx.quadraticCurveTo(p[0] + 0.75 * rad * Math.cos(a + 0.25), p[1] + 0.75 * rad * Math.sin(a + 0.25),
-                         p[0] + rad * Math.cos(a + 0.55), p[1] + rad * Math.sin(a + 0.55));
-    ctx.stroke();
+  const R = FX.rotors[name], p = pix(R.comp, R.u, R.v), g = p[2], rad = R.r * g.iw, im = SPRITES[R.sprite];
+  if (!ready(im)) return;
+  ctx.save(); ctx.translate(p[0], p[1]); ctx.scale(R.squash, 1);
+  ctx.beginPath(); ctx.arc(0, 0, rad, 0, 6.2832); ctx.clip();
+  ctx.rotate(angle); ctx.drawImage(im, -rad, -rad, 2 * rad, 2 * rad);
+  ctx.restore();
+  if (name === 'turbine') {
+    // hot gas from the gas generator lights the turbine blades from the inlet side
+    ctx.save(); ctx.translate(p[0], p[1]); ctx.scale(R.squash, 1);
+    ctx.beginPath(); ctx.arc(0, 0, rad, 0, 6.2832); ctx.clip();
+    const gl = ctx.createLinearGradient(-rad, 0, rad * 0.4, 0), h = 0.10 + 0.18 * FX.gg_heat;
+    gl.addColorStop(0, 'rgba(255,120,20,' + h.toFixed(3) + ')'); gl.addColorStop(1, 'rgba(255,120,20,0)');
+    ctx.fillStyle = gl; ctx.fillRect(-rad, -rad, 2 * rad, 2 * rad); ctx.restore();
+    const H = R.hub, hub = SPRITES[H.sprite];
+    if (ready(hub)) {
+      const a0 = pix(R.comp, H.u0, H.v0), a1 = pix(R.comp, H.u1, H.v1);
+      ctx.drawImage(hub, a0[0], a0[1], a1[0] - a0[0], a1[1] - a0[1]);
+    }
   }
 }
 function effects(frame) {
@@ -549,11 +581,13 @@ function effects(frame) {
   }
   ctx.globalCompositeOperation = 'source-over';
   // turbine and pump impellers spin at a rate set by the shaft speed
-  for (const name of ['turbine', 'fuel_pump', 'lox_pump'])
-    rotor(name, frame * FX.spin * (name === 'lox_pump' ? -1 : 1));
+  for (const name of ['turbine', 'fuel_pump', 'lox_pump']) {
+    const d = FX.rotors[name].dir;
+    rotor(name, frame * FX.spin * d);
+  }
   // overheating: pulse a red glow on the turbine
   if (FX.hot) {
-    const p = pix('turbine', 0.42, 0.5), a = 0.25 + 0.2 * Math.sin(frame * 0.3);
+    const T = FX.rotors.turbine, p = pix('turbine', T.u, T.v), a = 0.25 + 0.2 * Math.sin(frame * 0.3);
     ctx.globalCompositeOperation = 'lighter'; blob(p[0], p[1], p[2].ih * 0.6, [255, 30, 0], a);
     ctx.globalCompositeOperation = 'source-over';
   }
@@ -609,10 +643,14 @@ function tick() {
   }
   if (Li.length) Plotly.restyle(gd, L, Li);
   if (Gi.length) Plotly.restyle(gd, G, Gi);
-  effects(frame);
 }
+// flames, plume and rotors run on the display refresh (smooth); time is counted in
+// 60 ms "frames" so speeds match the flow particles
+const T0 = performance.now();
+function fxLoop(now) { effects((now - T0) / 60); requestAnimationFrame(fxLoop); }
 const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-if (RUNNING && !still) setInterval(tick, 60); else if (RUNNING) effects(0);
+if (RUNNING && !still) { setInterval(tick, 60); requestAnimationFrame(fxLoop); }
+else if (RUNNING) { const draw0 = () => effects(0); draw0(); setTimeout(draw0, 300); }
 """
 
 
@@ -749,3 +787,159 @@ def turbopump_diagram_html(r, x, running=True, height=820):
             f'const INFO = {json.dumps(info)}; '
             f'const RUNNING = {"true" if run else "false"};'
             f'{_LOOP_JS}</script></body></html>')
+
+
+# ---------------------------------------------------------------------------
+# Live performance dashboard (runs in the browser)
+# ---------------------------------------------------------------------------
+# Python sends the steady operating point the engine is heading to. The page then produces
+# a reading every 0.1 s: each quantity follows its target with a first-order response
+# (time constant TAU) plus a little smoothed sensor noise. Everything updates in place, so
+# the charts scroll smoothly instead of being redrawn by the server. The history is kept in
+# the browser tab (sessionStorage), so changing an input or the running switch continues the
+# same traces.
+DASH_DT = 0.1           # s between readings
+DASH_WINDOW = 60.0      # s of history shown
+DASH_PANELS = [
+    # key, title, unit, decimals, colour, time constant (s), value when shut down
+    ("pc", "Chamber pressure", "bar", 1, HOT, 1.0, 1.01325),
+    ("flow", "Total mass flow rate", "kg/s", 1, LOX, 0.8, 0.0),
+    ("t_turb", "Turbine inlet temperature", "K", 0, "#c42b1c", 1.5, 300.0),
+    ("pump", "Pump power", "MW", 2, FUEL, 0.8, 0.0),
+    ("thrust", "Thrust", "kN", 0, "#7c3aed", 1.0, 0.0),
+    ("gg", "Gas-generator flow", "kg/s", 2, GRAY, 0.8, 0.0),
+]
+
+_DASH_CSS = """
+html,body{margin:0;background:transparent;font-family:"Source Sans Pro",Arial,sans-serif;color:#31333f}
+#metrics{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin:2px 2px 6px}
+.m{border:1px solid #e3e5e8;border-radius:10px;padding:8px 12px;background:#fff}
+.m .l{font-size:13px;color:#555b66;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.m .v{font-size:26px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.2}
+.m .v small{font-size:14px;font-weight:400;color:#6b7280;margin-left:3px}
+#status{font-size:14px;color:#555b66;margin:0 2px 2px}
+#status b{color:#31333f}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:1px}
+@media (max-width:760px){#metrics{grid-template-columns:repeat(3,1fr)}}
+"""
+
+_DASH_JS = """
+const P = CFG.panels, KEY = 'turbopump_dash_v2', DT = CFG.dt, WIN = CFG.window;
+const MAXN = Math.round(WIN / DT) + 2;
+function off() { const o = {}; for (const p of P) o[p.key] = p.off; return o; }
+let S = null;
+try { S = JSON.parse(sessionStorage.getItem(KEY) || 'null'); } catch (e) { S = null; }
+if (!S || S.clear !== CFG.clear_id || !S.hist) S = {clear: CFG.clear_id, t: 0, y: off(), n: {}, hist: []};
+function save() { try { sessionStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
+function gauss() { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(6.283185 * v); }
+const target = CFG.running ? CFG.target : off();
+
+// ---- metric tiles
+const mt = document.getElementById('metrics');
+for (const p of P) mt.insertAdjacentHTML('beforeend',
+  `<div class="m"><div class="l">${p.title}</div><div class="v" id="v_${p.key}">–</div></div>`);
+
+// ---- charts: one subplot per quantity, 3 rows x 2 columns
+const gd = document.getElementById('chart');
+const data = [], layout = {height: CFG.height, margin: {l: 52, r: 18, t: 34, b: 40}, showlegend: false,
+  paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: '#fff', font: {family: 'Source Sans Pro, Arial', size: 12, color: '#31333f'},
+  annotations: [], shapes: [], hovermode: 'x unified'};
+const cols = 2, rows = 3, gx = 0.07, gy = 0.11;
+const top0 = {};   // sticky y-axis tops (only change when really needed, so axes don't twitch)
+P.forEach((p, i) => {
+  const r = Math.floor(i / cols), c = i % cols, ax = i ? (i + 1) : '';
+  const w = (1 - gx * (cols - 1)) / cols, h = (1 - gy * (rows - 1)) / rows;
+  const x0 = c * (w + gx), y1 = 1 - r * (h + gy);
+  layout['xaxis' + ax] = {domain: [x0, x0 + w], anchor: 'y' + ax, range: [0, WIN], showgrid: true,
+    gridcolor: '#eef0f3', zeroline: false, ticks: 'outside', ticklen: 3, tickcolor: '#c9ccd2',
+    title: r === rows - 1 ? {text: 'Time (s)', standoff: 4} : undefined};
+  layout['yaxis' + ax] = {domain: [y1 - h, y1], anchor: 'x' + ax, rangemode: 'tozero', gridcolor: '#eef0f3',
+    zeroline: false, fixedrange: true, ticks: 'outside', ticklen: 3, tickcolor: '#c9ccd2'};
+  layout.annotations.push({text: `<b>${p.title}</b> (${p.unit})`, x: x0, y: y1, xref: 'paper', yref: 'paper',
+    xanchor: 'left', yanchor: 'bottom', showarrow: false, font: {size: 14}, yshift: 4});
+  data.push({x: [], y: [], xaxis: 'x' + ax, yaxis: 'y' + ax, mode: 'lines', line: {color: p.color, width: 2.4, shape: 'spline', smoothing: 0.6},
+             fill: 'tozeroy', fillcolor: p.fill, hovertemplate: '%{y:.' + p.dec + 'f} ' + p.unit + '<extra></extra>'});
+  data.push({x: [], y: [], xaxis: 'x' + ax, yaxis: 'y' + ax, mode: 'markers', marker: {size: 9, color: p.color,
+             line: {color: '#fff', width: 2}}, hoverinfo: 'skip'});
+  if (p.limit) {
+    layout.shapes.push({type: 'line', xref: 'x' + ax + ' domain', x0: 0, x1: 1, yref: 'y' + ax, y0: p.limit, y1: p.limit,
+      line: {color: '#dc2626', dash: 'dash', width: 1.5}});
+    layout.annotations.push({text: 'Blade limit ' + p.limit + ' K', xref: 'x' + ax + ' domain', x: 0.01, yref: 'y' + ax,
+      y: p.limit, xanchor: 'left', yanchor: 'bottom', showarrow: false, font: {size: 11, color: '#dc2626'}});
+  }
+});
+function niceTop(v) { const e = Math.pow(10, Math.floor(Math.log10(v))), m = v / e;
+  return (m <= 1 ? 1 : m <= 1.5 ? 1.5 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 3 ? 3 : m <= 4 ? 4 : m <= 5 ? 5 : m <= 6 ? 6 : m <= 8 ? 8 : 10) * e; }
+function render() {
+  const H = S.hist, t = H.map(h => h.t), tEnd = S.t;
+  const xr = [Math.max(0, tEnd - WIN), Math.max(WIN, tEnd)];
+  const upd = {};
+  P.forEach((p, i) => {
+    const ax = i ? (i + 1) : '', ys = H.map(h => h[p.key]);
+    data[2 * i].x = t; data[2 * i].y = ys;
+    data[2 * i + 1].x = t.length ? [t[t.length - 1]] : []; data[2 * i + 1].y = ys.length ? [ys[ys.length - 1]] : [];
+    let need = Math.max(1e-6, p.limit || 0, target[p.key]);
+    for (const v of ys) if (v > need) need = v;
+    need *= 1.12;
+    let tp = top0[p.key];
+    if (!tp || need > tp || need < 0.55 * tp) tp = top0[p.key] = niceTop(need);
+    layout['yaxis' + ax].range = [0, tp];
+    layout['xaxis' + ax].range = xr;
+    const v = S.y[p.key];
+    document.getElementById('v_' + p.key).innerHTML =
+      v.toLocaleString('en-US', {minimumFractionDigits: p.dec, maximumFractionDigits: p.dec}) + '<small>' + p.unit + '</small>';
+  });
+  layout.datarevision = S.t;
+  Plotly.react(gd, data, layout, {displayModeBar: false, responsive: true});
+  let settled = true;
+  for (const p of P) if (Math.abs(S.y[p.key] - target[p.key]) > 0.01 * Math.max(Math.abs(target[p.key]), 1)) settled = false;
+  const st = CFG.running ? (settled ? ['Running · steady state', '#16a34a'] : ['Running · settling', '#f59e0b'])
+                         : (settled ? ['Shut down', '#6b7280'] : ['Shutting down', '#f59e0b']);
+  document.getElementById('status').innerHTML = `<span class="dot" style="background:${st[1]}"></span>Engine: <b>${st[0]}</b>`
+    + ` · t = ${S.t.toFixed(1)} s · a reading every ${DT} s`;
+}
+function step() {
+  S.t = Math.round((S.t + DT) * 1000) / 1000;
+  const rec = {t: S.t};
+  for (const p of P) {
+    S.y[p.key] += (target[p.key] - S.y[p.key]) * (1 - Math.exp(-DT / p.tau));
+    // smoothed sensor noise (about 0.3 %), so traces look like real telemetry rather than static
+    const n = S.n[p.key] = 0.85 * (S.n[p.key] || 0) + 0.527 * gauss();
+    const y = S.y[p.key];
+    rec[p.key] = y > 0 && Math.abs(y - p.off) > 1e-6 ? y * (1 + 0.003 * n) : y;
+  }
+  S.hist.push(rec);
+  while (S.hist.length > MAXN) S.hist.shift();
+}
+// fixed 0.1 s steps tied to the wall clock (keeps real time even if the browser lags)
+let last = performance.now(), acc = 0, saved = 0;
+render();
+function loop(now) {
+  acc += Math.min(2000, now - last) / 1000; last = now;
+  let k = 0; while (acc >= DT && k < 30) { step(); acc -= DT; k++; }
+  if (k) { render(); if (now - saved > 400) { save(); saved = now; } }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+window.addEventListener('pagehide', save);
+"""
+
+
+def dashboard_html(target, running, clear_id=0, height=640):
+    """Live telemetry page. target: steady values for each DASH_PANELS key."""
+    import json
+
+    def fill(c):
+        if c.startswith("#") and len(c) == 7:
+            return f"rgba({int(c[1:3], 16)},{int(c[3:5], 16)},{int(c[5:7], 16)},0.08)"
+        return "rgba(120,120,120,0.08)"
+
+    panels = [dict(key=k, title=t, unit=u, dec=d, color=c, fill=fill(c), tau=tau, off=off,
+                   limit=(T_BLADE_LIMIT if k == "t_turb" else None))
+              for k, t, u, d, c, tau, off in DASH_PANELS]
+    cfg = dict(panels=panels, target={k: float(v) for k, v in target.items()}, running=bool(running),
+               clear_id=int(clear_id), dt=DASH_DT, window=DASH_WINDOW, height=height)
+    return (f'<html><head><script src="{PLOTLY_JS}"></script><style>{_DASH_CSS}</style></head><body>'
+            f'<div id="metrics"></div><div id="status"></div><div id="chart"></div>'
+            f'<script>const CFG = {json.dumps(cfg)};{_DASH_JS}</script></body></html>')
