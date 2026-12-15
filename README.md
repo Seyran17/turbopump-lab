@@ -18,6 +18,10 @@ python3 -m streamlit run app.py
 
 ## Modes
 
+- **Learning mode**: for someone new to turbopumps. Drag each component (tanks, pumps,
+  turbine, gas generator, main chamber) into its place on the diagram; each correct part opens a
+  short explanation with its thermodynamics and numbers from the model. Then trace the fuel,
+  oxidizer and power paths, answer a five-question quiz, and the engine starts
 - **System visualization**: animated diagram of the turbopump showing pressure, temperature
   and mass flow at the inlet and outlet of every component, with the liquid propellants and
   the hot gas shown separately. Combustion in the gas generator and main chamber, the exhaust
@@ -35,8 +39,8 @@ python3 -m streamlit run app.py
   5. Bonus missions: Damaged turbine, Heavy lifter
 - **Comparison mode**: two operating conditions side by side
 - **Live performance dashboard**: live graphs of chamber pressure, mass flow rate, turbine
-  temperature, pump power and thrust. The readings move to the model's operating point with a
-  first-order response and small sensor noise, like engine telemetry
+  temperature, pump power and thrust, with a new reading every 0.1 s. The readings move to the
+  model's operating point with a first-order response and small sensor noise, like engine telemetry
 - **Validation and assumptions**: live mass and energy conservation checks, state points,
   and the full list of modeling assumptions
 
@@ -71,7 +75,8 @@ Validation page. `validation_check.py` compares a hand calculation with the mode
 | `physics/turbine.py` | Turbine model (ideal gas, isentropic efficiency) |
 | `physics/system.py` | Shaft power balance, state points, thrust, warnings, sweeps |
 | `missions.py` | Mission definitions and scoring |
-| `visuals.py` | Animated system diagram and charts (Plotly) |
+| `visuals.py` | Animated system diagram, live dashboard and charts (Plotly) |
+| `learning.py` | Learning mode (drag-and-drop build, flow tracing and quiz) |
 | `validation_check.py` | Hand calculation compared with the model |
 | `assets/` | Home-screen image and component pictures |
 

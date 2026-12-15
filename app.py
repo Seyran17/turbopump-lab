@@ -19,10 +19,11 @@ from physics import Inputs, solve, warnings, sweep, status_checks, overall_level
 from physics.properties import BAR
 import missions as M
 import visuals as V
+import learning as L
 
 st.set_page_config(page_title="Rocket Turbopump Virtual Lab", layout="wide")
 
-MODES = ["Home", "System visualization", "Free-play mode", "Mission mode", "Comparison mode",
+MODES = ["Home", "Learning mode", "System visualization", "Free-play mode", "Mission mode", "Comparison mode",
          "Live performance dashboard", "Validation and assumptions"]
 
 ASSETS = Path(__file__).parent / "assets"
@@ -278,6 +279,8 @@ with st.container(key="page_" + mode.replace(" ", "_")):
         st.markdown(f'<div class="home-img">{hero_image_html()}</div>', unsafe_allow_html=True)
 
         home_modes = [
+            ("Learning mode", "New to turbopumps? Build the engine by dragging each part into place, "
+                              "trace how it works, then take a short quiz."),
             ("System visualization", "Animated diagram with pressure, temperature and mass flow "
                                      "at every component."),
             ("Free-play mode", "Change any operating condition and explore how the system responds."),
@@ -293,6 +296,21 @@ with st.container(key="page_" + mode.replace(" ", "_")):
                 st.caption(desc)
             st.button("Validation and assumptions", key="home_valid", on_click=go_to,
                       args=("Validation and assumptions",), width="stretch")
+
+    # ---------------------------------------------------------------------------
+    # Learning mode
+    # ---------------------------------------------------------------------------
+    elif mode == "Learning mode":
+        st.title("Learning mode")
+        st.caption("Learn what each part of a gas-generator turbopump does by building one. Every part you "
+                   "place opens a short explanation with the thermodynamics behind it and numbers from this "
+                   "engine (default operating point).")
+        x = Inputs()
+        r = solve(x)
+        st.iframe(L.learning_html(r, x), height=790)
+        c1, c2, _ = st.columns([1, 1, 2])
+        c1.button("Open System visualization →", on_click=go_to, args=("System visualization",), width="stretch")
+        c2.button("Open Free-play mode →", on_click=go_to, args=("Free-play mode",), width="stretch")
 
     # ---------------------------------------------------------------------------
     # 1. System visualization mode
