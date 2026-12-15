@@ -811,20 +811,41 @@ DASH_PANELS = [
 ]
 
 _DASH_CSS = """
-html,body{margin:0;background:transparent;font-family:"Source Sans Pro",Arial,sans-serif;color:#31333f}
+:root{--fg:#31333f;--muted:#555b66;--unit:#6b7280;--line:#e3e5e8;--tile:rgba(255,255,255,0)}
+body.dark{--fg:#fafafa;--muted:#b4b8c5;--unit:#9aa0ad;--line:#3a3f4b;--tile:rgba(255,255,255,0.03)}
+html,body{margin:0;background:transparent;font-family:"Source Sans Pro",Arial,sans-serif;color:var(--fg)}
 #metrics{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin:2px 2px 6px}
-.m{border:1px solid #e3e5e8;border-radius:10px;padding:8px 12px;background:#fff}
-.m .l{font-size:13px;color:#555b66;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.m{border:1px solid var(--line);border-radius:10px;padding:8px 12px;background:var(--tile)}
+.m .l{font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .m .v{font-size:26px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.2}
-.m .v small{font-size:14px;font-weight:400;color:#6b7280;margin-left:3px}
-#status{font-size:14px;color:#555b66;margin:0 2px 2px}
-#status b{color:#31333f}
+.m .v small{font-size:14px;font-weight:400;color:var(--unit);margin-left:3px}
+#status{font-size:14px;color:var(--muted);margin:0 2px 2px}
+#status b{color:var(--fg)}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:1px}
 @media (max-width:760px){#metrics{grid-template-columns:repeat(3,1fr)}}
 """
 
 _DASH_JS = """
 const P = CFG.panels, KEY = 'turbopump_dash_v2', DT = CFG.dt, WIN = CFG.window;
+// follow the app's light/dark theme (read the Streamlit page behind this frame)
+function isDark() {
+  try {
+    const d = window.parent.document, el = d.querySelector('.stApp') || d.body;
+    const m = getComputedStyle(el).backgroundColor.match(/\d+(\.\d+)?/g);
+    if (m) return (0.299 * m[0] + 0.587 * m[1] + 0.114 * m[2]) < 128;
+  } catch (e) {}
+  return window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
+let DARK = null;
+function applyTheme() {
+  const d = isDark(); if (d === DARK) return; DARK = d;
+  document.body.classList.toggle('dark', d);
+  const fg = d ? '#fafafa' : '#31333f', grid = d ? '#2c313c' : '#eef0f3', tick = d ? '#4a5060' : '#c9ccd2';
+  layout.font.color = fg;
+  for (const k of Object.keys(layout)) if (/^[xy]axis/.test(k)) { layout[k].gridcolor = grid; layout[k].tickcolor = tick; layout[k].linecolor = tick; }
+  for (const a of layout.annotations) if (!a.text.startsWith('Blade')) a.font.color = fg;
+  for (const tr of data) if (tr.mode === 'markers') tr.marker.line.color = d ? '#0e1117' : '#ffffff';
+}
 const MAXN = Math.round(WIN / DT) + 2;
 function off() { const o = {}; for (const p of P) o[p.key] = p.off; return o; }
 let S = null;
@@ -843,7 +864,7 @@ for (const p of P) mt.insertAdjacentHTML('beforeend',
 // ---- charts: one subplot per quantity, 3 rows x 2 columns
 const gd = document.getElementById('chart');
 const data = [], layout = {height: CFG.height, margin: {l: 52, r: 18, t: 34, b: 40}, showlegend: false,
-  paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: '#fff', font: {family: 'Source Sans Pro, Arial', size: 12, color: '#31333f'},
+  paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', font: {family: 'Source Sans Pro, Arial', size: 12, color: '#31333f'},
   annotations: [], shapes: [], hovermode: 'x unified'};
 const cols = 2, rows = 3, gx = 0.07, gy = 0.11;
 const top0 = {};   // sticky y-axis tops (only change when really needed, so axes don't twitch)
@@ -872,6 +893,7 @@ P.forEach((p, i) => {
 function niceTop(v) { const e = Math.pow(10, Math.floor(Math.log10(v))), m = v / e;
   return (m <= 1 ? 1 : m <= 1.5 ? 1.5 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 3 ? 3 : m <= 4 ? 4 : m <= 5 ? 5 : m <= 6 ? 6 : m <= 8 ? 8 : 10) * e; }
 function render() {
+  applyTheme();
   const H = S.hist, t = H.map(h => h.t), tEnd = S.t;
   const xr = [Math.max(0, tEnd - WIN), Math.max(WIN, tEnd)];
   const upd = {};
